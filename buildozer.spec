@@ -5,7 +5,7 @@ package.domain = org.vadimdev
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json
 version = 1.0
-requirements = python3,pygame==2.1.3.dev8
+requirements = python3==3.11.6,hostpython3==3.11.6,pygame
 orientation = portrait
 fullscreen = 1
 android.permissions = WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE
