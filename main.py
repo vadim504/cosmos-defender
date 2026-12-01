@@ -8,13 +8,16 @@ from kivy.graphics import Color, Ellipse, Rectangle, Triangle
 from kivy.uix.label import Label
 from kivy.uix.button import Button
 from kivy.uix.boxlayout import BoxLayout
-import cosmos_data as cd
+from cosmos_data import (
+    load_data, save_data, SKINS, UPGRADES_INFO,
+    get_upgrade_cost, BOSSES
+)
 
 
 class GameWidget(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.save = cd.load_save()
+        self.save = load_data()
         self.state = "MENU"
         self.player_x = Window.width / 2
         self.player_y = Window.height * 0.16
@@ -47,60 +50,52 @@ class GameWidget(Widget):
     def build_menu(self):
         self.state = "MENU"
         self.clear_ui()
+        coins = self.save.get("coins", 0)
+        high = self.save.get("high_score", 0)
         self.ui_layer.add_widget(Label(text="COSMOS DEFENDER", font_size="32sp", bold=True, color=(0.2, 0.9, 1, 1)))
-        self.ui_layer.add_widget(
-            Label(
-                text=f"Монеты: {self.save.get('coins', 0)}  |  Рекорд: {self.save.get('high_score', 0)}",
-                font_size="18sp",
-                color=(1, 0.85, 0.2, 1),
-            )
-        )
+        self.ui_layer.add_widget(Label(text=f"Монеты: {coins}  |  Рекорд: {high}", font_size="18sp", color=(1, 0.85, 0.2, 1)))
 
-        lvl = self.save.get("power_level", 1)
-        cost = lvl * 50
-        btn_upg = Button(
-            text=f"ПРОКАЧКА ОРУЖИЯ (Ур.{lvl} -> {cost} мон.)",
-            font_size="18sp",
-            background_color=(0.2, 0.4, 0.8, 1),
-            size_hint=(1, 0.18),
-        )
-        btn_upg.bind(on_release=self.buy_upgrade)
-        self.ui_layer.add_widget(btn_upg)
-
-        btn_skin = Button(
-            text=f"СКИН КОРАБЛЯ: {self.save.get('skin', 'cyan').upper()}",
-            font_size="18sp",
-            background_color=(0.6, 0.2, 0.7, 1),
-            size_hint=(1, 0.18),
-        )
-        btn_skin.bind(on_release=self.cycle_skin)
-        self.ui_layer.add_widget(btn_skin)
-
-        btn_play = Button(
-            text="В БОЙ",
-            font_size="24sp",
-            background_color=(0.1, 0.7, 0.3, 1),
-            size_hint=(1, 0.22),
-        )
+        btn_play = Button(text="В БОЙ", font_size="24sp", background_color=(0.1, 0.7, 0.3, 1), size_hint=(1, 0.22))
         btn_play.bind(on_release=lambda *_: self.start_game())
         self.ui_layer.add_widget(btn_play)
 
+        upgrades = self.save.get("upgrades", {})
+        pwr_lvl = upgrades.get("fire_rate", 1) if isinstance(upgrades, dict) else self.save.get("power_level", 1)
+        try:
+            cost = get_upgrade_cost("fire_rate", pwr_lvl)
+        except Exception:
+            cost = pwr_lvl * 50
+
+        btn_upg = Button(text=f"ПРОКАЧКА ОРУЖИЯ (Ур.{pwr_lvl} | {cost} мон.)", font_size="18sp", background_color=(0.2, 0.4, 0.8, 1), size_hint=(1, 0.18))
+        btn_upg.bind(on_release=self.buy_upgrade)
+        self.ui_layer.add_widget(btn_upg)
+
+        cur_skin = self.save.get("equipped_skin", self.save.get("skin", "default"))
+        btn_skin = Button(text=f"СМЕНИТЬ СКИН ({cur_skin})", font_size="18sp", background_color=(0.6, 0.2, 0.7, 1), size_hint=(1, 0.18))
+        btn_skin.bind(on_release=self.cycle_skin)
+        self.ui_layer.add_widget(btn_skin)
+
     def buy_upgrade(self, *_):
         coins = self.save.get("coins", 0)
-        lvl = self.save.get("power_level", 1)
-        cost = lvl * 50
+        upgrades = self.save.setdefault("upgrades", {"fire_rate": 1})
+        pwr_lvl = upgrades.get("fire_rate", 1)
+        try:
+            cost = get_upgrade_cost("fire_rate", pwr_lvl)
+        except Exception:
+            cost = pwr_lvl * 50
+
         if coins >= cost:
             self.save["coins"] = coins - cost
-            self.save["power_level"] = lvl + 1
-            cd.write_save(self.save)
+            upgrades["fire_rate"] = pwr_lvl + 1
+            save_data(self.save)
             self.build_menu()
 
     def cycle_skin(self, *_):
-        skins = ["cyan", "gold", "crimson", "emerald"]
-        cur = self.save.get("skin", "cyan")
-        nxt = skins[(skins.index(cur) + 1) % len(skins)] if cur in skins else "cyan"
-        self.save["skin"] = nxt
-        cd.write_save(self.save)
+        skin_keys = list(SKINS.keys()) if isinstance(SKINS, dict) and SKINS else ["default", "gold", "crimson", "emerald"]
+        cur = self.save.get("equipped_skin", skin_keys[0])
+        nxt = skin_keys[(skin_keys.index(cur) + 1) % len(skin_keys)] if cur in skin_keys else skin_keys[0]
+        self.save["equipped_skin"] = nxt
+        save_data(self.save)
         self.build_menu()
 
     def start_game(self):
@@ -110,7 +105,9 @@ class GameWidget(Widget):
         self.enemies.clear()
         self.score = 0
         self.coins_earned = 0
-        self.max_hp = 3 + self.save.get("hp_level", 0)
+        upgrades = self.save.get("upgrades", {})
+        hp_bonus = upgrades.get("max_hp", 0) if isinstance(upgrades, dict) else 0
+        self.max_hp = 3 + hp_bonus
         self.hp = self.max_hp
         self.level = 1
         self.kills = 0
@@ -120,16 +117,11 @@ class GameWidget(Widget):
         self.boss = None
         self.player_x = Window.width / 2
 
-        self.hud_label = Label(text="", font_size="16sp", size_hint=(1, 0.08))
+        self.hud_label = Label(text="", font_size="16sp", size_hint=(1, 0.08), pos_hint={"top": 1})
         self.ui_layer.add_widget(self.hud_label)
         self.ui_layer.add_widget(Widget())
 
-        btn_emp = Button(
-            text="ЭМИ-ВОЛНА (0%)",
-            font_size="18sp",
-            size_hint=(1, 0.1),
-            background_color=(0.1, 0.6, 0.9, 0.85),
-        )
+        btn_emp = Button(text="ЭМИ-ВОЛНА (0%)", font_size="18sp", size_hint=(1, 0.1), background_color=(0.1, 0.6, 0.9, 0.8))
         btn_emp.bind(on_release=self.trigger_emp)
         self.btn_emp = btn_emp
         self.ui_layer.add_widget(btn_emp)
@@ -155,18 +147,14 @@ class GameWidget(Widget):
         return super().on_touch_down(touch)
 
     def get_skin_color(self):
-        skin = self.save.get("skin", "cyan")
-        return {
-            "cyan": (0.2, 0.9, 1, 1),
-            "gold": (1, 0.85, 0.1, 1),
-            "crimson": (1, 0.25, 0.35, 1),
-            "emerald": (0.2, 0.95, 0.45, 1),
-        }.get(skin, (0.2, 0.9, 1, 1))
+        skin_id = self.save.get("equipped_skin", "default")
+        if isinstance(SKINS, dict) and skin_id in SKINS:
+            rgb = SKINS[skin_id].get("color", (50, 220, 255))
+            if isinstance(rgb, (list, tuple)) and len(rgb) >= 3:
+                return (rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0, 1)
+        return (0.2, 0.9, 1, 1)
 
     def update(self, dt):
-        self.ui_layer.size = Window.size
-        self.player_y = Window.height * 0.16
-
         for s in self.stars:
             s[1] -= s[2]
             if s[1] < 0:
@@ -174,15 +162,18 @@ class GameWidget(Widget):
                 s[0] = random.randint(0, int(Window.width))
 
         if self.state == "PLAY":
+            upgrades = self.save.get("upgrades", {})
+            pwr = upgrades.get("fire_rate", 1) if isinstance(upgrades, dict) else 1
+            dmg = upgrades.get("damage", 1) if isinstance(upgrades, dict) else 1
+
             self.shoot_timer += dt
-            fire_rate = max(0.12, 0.32 - self.save.get("power_level", 1) * 0.03)
+            fire_rate = max(0.12, 0.32 - pwr * 0.03)
             if self.shoot_timer >= fire_rate:
                 self.shoot_timer = 0
-                pwr = self.save.get("power_level", 1)
-                self.bullets.append([self.player_x, self.player_y + 30, pwr])
+                self.bullets.append([self.player_x, self.player_y + 30, dmg])
                 if pwr >= 3:
-                    self.bullets.append([self.player_x - 18, self.player_y + 20, pwr])
-                    self.bullets.append([self.player_x + 18, self.player_y + 20, pwr])
+                    self.bullets.append([self.player_x - 18, self.player_y + 20, dmg])
+                    self.bullets.append([self.player_x + 18, self.player_y + 20, dmg])
 
             self.spawn_timer += dt
             if not self.boss and self.spawn_timer >= max(0.35, 1.0 - self.level * 0.08):
@@ -190,7 +181,7 @@ class GameWidget(Widget):
                 r = random.randint(18, 30)
                 hp = 1 + (self.level // 2)
                 self.enemies.append({
-                    "x": random.randint(40, max(45, int(Window.width - 40))),
+                    "x": random.randint(40, int(Window.width - 40)),
                     "y": Window.height + 30,
                     "r": r,
                     "hp": hp,
@@ -230,13 +221,12 @@ class GameWidget(Widget):
                         break
 
             if self.kills >= self.target_kills and not self.boss:
-                self.boss = {
-                    "x": Window.width / 2,
-                    "y": Window.height - 140,
-                    "hp": 35 * self.level,
-                    "max_hp": 35 * self.level,
-                    "dir": 1,
-                }
+                boss_hp = 35 * self.level
+                if isinstance(BOSSES, (list, tuple)) and BOSSES:
+                    b_cfg = BOSSES[(self.level - 1) % len(BOSSES)]
+                    if isinstance(b_cfg, dict):
+                        boss_hp = b_cfg.get("hp", boss_hp)
+                self.boss = {"x": Window.width / 2, "y": Window.height - 140, "hp": boss_hp, "dir": 1}
 
             if self.boss:
                 self.boss["x"] += self.boss["dir"] * 140 * dt
@@ -258,9 +248,7 @@ class GameWidget(Widget):
             if self.hp <= 0:
                 self.end_game()
             else:
-                self.hud_label.text = (
-                    f"HP: {self.hp} | Ур.{self.level} | Очки: {self.score} (x{self.combo}) | +{self.coins_earned} мон."
-                )
+                self.hud_label.text = f"HP: {self.hp} | Ур.{self.level} | Очки: {self.score} (x{self.combo}) | +{self.coins_earned} мон."
                 self.btn_emp.text = f"ЭМИ-ВОЛНА ({self.emp_charge}%)"
 
         self.draw()
@@ -270,16 +258,11 @@ class GameWidget(Widget):
         self.save["coins"] = self.save.get("coins", 0) + self.coins_earned
         if self.score > self.save.get("high_score", 0):
             self.save["high_score"] = self.score
-        cd.write_save(self.save)
+        save_data(self.save)
         self.clear_ui()
         self.ui_layer.add_widget(Label(text="ИГРА ОКОНЧЕНА", font_size="30sp", bold=True, color=(1, 0.3, 0.3, 1)))
         self.ui_layer.add_widget(Label(text=f"Счёт: {self.score} | Собрано монет: +{self.coins_earned}", font_size="20sp"))
-        btn_back = Button(
-            text="В ГЛАВНОЕ МЕНЮ",
-            font_size="22sp",
-            background_color=(0.2, 0.6, 0.9, 1),
-            size_hint=(1, 0.2),
-        )
+        btn_back = Button(text="В ГЛАВНОЕ МЕНЮ", font_size="22sp", background_color=(0.2, 0.6, 0.9, 1), size_hint=(1, 0.2))
         btn_back.bind(on_release=lambda *_: self.build_menu())
         self.ui_layer.add_widget(btn_back)
 
@@ -295,16 +278,7 @@ class GameWidget(Widget):
             if self.state == "PLAY":
                 r, g, b, a = self.get_skin_color()
                 Color(r, g, b, a)
-                Triangle(
-                    points=[
-                        self.player_x,
-                        self.player_y + 34,
-                        self.player_x - 24,
-                        self.player_y - 20,
-                        self.player_x + 24,
-                        self.player_y - 20,
-                    ]
-                )
+                Triangle(points=[self.player_x, self.player_y + 34, self.player_x - 24, self.player_y - 20, self.player_x + 24, self.player_y - 20])
 
                 Color(1, 0.9, 0.2, 1)
                 for bul in self.bullets:
